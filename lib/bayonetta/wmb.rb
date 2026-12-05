@@ -8,47 +8,19 @@ module Bayonetta
   class UByteList < LibBin::Structure
     uint32 :data
 
-    def self.is_bayo2?(parent)
-      if parent.__parent.respond_to?(:is_bayo2?)
-        return parent.__parent.is_bayo2?
-      elsif parent.__parent.__parent.respond_to?(:is_bayo2?)
-        return parent.__parent.__parent.is_bayo2?
-      end
-      raise "Cannot determine if Bayo2 or not!"
-    end
-
     def self.inherited(subclass)
       subclass.instance_variable_set(:@fields, @fields.dup)
-    end
-
-    def __convert(input, output, input_big, output_big, parent = nil, index = nil)
-      __set_convert_state(input, output,
-                         input_big && self.class.is_bayo2?(parent) ? false : input_big,
-                         output_big && self.class.is_bayo2?(parent) ? false : output_big,
-                         parent, index)
-      __convert_fields
-      __unset_convert_state
-      self
-    end
-
-    def __load(input, input_big, parent = nil, index = nil)
-      __set_load_state(input, input_big && self.class.is_bayo2?(parent) ? false : input_big, parent, index)
-      __load_fields
-      __unset_load_state
-      self
-    end
-
-    def __dump(output, output_big, parent = nil, index = nil)
-      __set_dump_state(output, output_big && self.class.is_bayo2?(parent) ? false : output_big, parent, index)
-      __dump_fields
-      __unset_dump_state
-      self
     end
 
     def initialize
       @data = 0
     end
 
+  end
+
+  class UByteListLE < UByteList
+    @fields = []
+    uint32_le :data
   end
 
   class Color < UByteList
@@ -93,6 +65,11 @@ module Bayonetta
       [r, g,  b, a]
     end
 
+  end
+
+  class ColorLE < Color
+    @fields = []
+    uint32_le :data
   end
 
   module VectorAccessor
@@ -195,6 +172,11 @@ module Bayonetta
       [x, y, z, s]
     end
 
+  end
+
+  class TangentsLE < Tangents
+    @fields = []
+    uint32_le :data
   end
 
   class Mapping < LibBin::Structure
@@ -526,16 +508,17 @@ module Bayonetta
     register_field :indexes, UByteList
     register_field :weights, UByteList
 
-    def initialize
-      @indexes = UByteList::new
-      @weights = UByteList::new
+    def self.ubyte_list_class
+      UByteList
     end
 
     def get_indexes_and_weights
       res = []
+      idx = @indexes ? @indexes.data : 0
+      wgt = @weights ? @weights.data : 0
       4.times { |i|
-        bi = (@indexes.data >> (i*8)) & 0xff
-        bw = (@weights.data >> (i*8)) & 0xff
+        bi = (idx >> (i*8)) & 0xff
+        bw = (wgt >> (i*8)) & 0xff
         res.push [bi, bw] if bw > 0
       }
       res
@@ -557,20 +540,34 @@ module Bayonetta
 
     def set_indexes_and_weights(bone_info)
       raise "Too many bone information #{bone_info.inspect}!" if bone_info.length > 4
-      @indexes.data = 0
-      @weights.data = 0
+      @indexes ||= self.class.ubyte_list_class::new
+      @weights ||= self.class.ubyte_list_class::new
+      idx = 0
+      wgt = 0
       bone_info.each_with_index { |(bi, bw), i|
         raise "Invalid bone index #{bi}!" if bi > 255 || bi < 0
-        @indexes.data |= ( bi << (i*8) )
+        idx |= ( bi << (i*8) )
         bw = 0 if bw < 0
         bw = 255 if bw > 255
-        @weights.data |= (bw << (i*8) )
+        wgt |= (bw << (i*8) )
       }
+      @indexes.data = idx
+      @weights.data = wgt
       self
     end
 
     def to_a
       get_indexes_and_weights
+    end
+  end
+
+  class BoneInfosLE < BoneInfos
+    @fields = []
+    register_field :indexes, UByteListLE
+    register_field :weights, UByteListLE
+
+    def self.ubyte_list_class
+      UByteListLE
     end
   end
 
@@ -744,6 +741,65 @@ module Bayonetta
     hnormal_t: [ HalfNormal, 8 ],
     fmapping_t: [ FloatMapping, 8]
   }
+
+  VERTEX_FIELDS_LE = VERTEX_FIELDS.merge(
+    tangents_t: [ TangentsLE, 4 ],
+    bone_infos_t: [ BoneInfosLE, 8 ],
+    color_t: [ ColorLE, 4 ]
+  )
+
+  def self.coerce_vertex_field(val, little_endian)
+    if little_endian
+      case val
+      when ColorLE, TangentsLE, BoneInfosLE then val
+      when Color
+        c = ColorLE::new
+        c.data = val.data
+        c
+      when Tangents
+        t = TangentsLE::new
+        t.data = val.data
+        t
+      when BoneInfos
+        b = BoneInfosLE::new
+        if val.indexes
+          b.indexes = UByteListLE::new
+          b.indexes.data = val.indexes.data
+        end
+        if val.weights
+          b.weights = UByteListLE::new
+          b.weights.data = val.weights.data
+        end
+        b
+      else
+        val
+      end
+    else
+      case val
+      when ColorLE
+        c = Color::new
+        c.data = val.data
+        c
+      when TangentsLE
+        t = Tangents::new
+        t.data = val.data
+        t
+      when BoneInfosLE
+        b = BoneInfos::new
+        if val.indexes
+          b.indexes = UByteList::new
+          b.indexes.data = val.indexes.data
+        end
+        if val.weights
+          b.weights = UByteList::new
+          b.weights.data = val.weights.data
+        end
+        b
+      else
+        val
+      end
+    end
+  end
 
   class WMBFile < LibBin::Structure
     include Alignment
@@ -1132,20 +1188,21 @@ module Bayonetta
         return [@vertex_type, @vertex_ex_type]
       else
         types = VERTEX_TYPES[ [ @header.u_b, @header.vertex_ex_data_size, @header.vertex_ex_data] ]
+        vfields = is_bayo2? ? VERTEX_FIELDS_LE : VERTEX_FIELDS
         @vertex_type = Class::new(LibBin::Structure)
         @vertex_size = 0
         if types[0]
           types[0].each { |name, type|
-            @vertex_type.register_field(name, VERTEX_FIELDS[type][0])
-            @vertex_size += VERTEX_FIELDS[type][1]
+            @vertex_type.register_field(name, vfields[type][0])
+            @vertex_size += vfields[type][1]
           }
         end
         @vertex_ex_type = Class::new(LibBin::Structure)
         @vertex_ex_size = 0
         if types[1]
           types[1].each { |name, type|
-            @vertex_ex_type.register_field(name, VERTEX_FIELDS[type][0])
-            @vertex_ex_size += VERTEX_FIELDS[type][1]
+            @vertex_ex_type.register_field(name, vfields[type][0])
+            @vertex_ex_size += vfields[type][1]
           }
         end
         return [@vertex_type, @vertex_ex_type]
@@ -1185,6 +1242,7 @@ module Bayonetta
     end
 
     def set_vertex_field(field, vi, val)
+      val = Bayonetta.coerce_vertex_field(val, is_bayo2?)
       if @vertexes[vi].respond_to?(field)
         return @vertexes[vi].send(:"#{field}=", val)
       elsif @vertexes_ex_data && @vertexes_ex_data[vi].respond_to?(field)

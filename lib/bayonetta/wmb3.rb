@@ -153,8 +153,8 @@ module Bayonetta
           @vertex_size = 0
           if types[0]
             types[0].each { |name, type|
-              @vertex_type.register_field(name, VERTEX_FIELDS[type][0])
-              @vertex_size += VERTEX_FIELDS[type][1]
+              @vertex_type.register_field(name, VERTEX_FIELDS_LE[type][0])
+              @vertex_size += VERTEX_FIELDS_LE[type][1]
             }
           end
           raise "Invalid size for vertex data #{@vertex_size} != #{@header.vertex_size}!" if @vertex_size != @header.vertex_size
@@ -162,8 +162,8 @@ module Bayonetta
           @vertex_ex_size = 0
           if types[1]
             types[1].each { |name, type|
-              @vertex_ex_type.register_field(name, VERTEX_FIELDS[type][0])
-              @vertex_ex_size += VERTEX_FIELDS[type][1]
+              @vertex_ex_type.register_field(name, VERTEX_FIELDS_LE[type][0])
+              @vertex_ex_size += VERTEX_FIELDS_LE[type][1]
             }
           end
           raise "Invalid size for ex data #{@vertex_ex_size} != #{@header.vertex_ex_data_size}!" if @vertex_ex_size != @header.vertex_ex_data_size
@@ -182,6 +182,7 @@ module Bayonetta
       end
 
       def set_vertex_field(field, vi, val)
+        val = Bayonetta.coerce_vertex_field(val, true)
         if @vertexes[vi].respond_to?(field)
           return @vertexes[vi].send(:"#{field}=", val)
         elsif @vertexes_ex_data && @vertexes_ex_data[vi].respond_to?(field)
