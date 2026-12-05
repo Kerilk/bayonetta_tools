@@ -222,118 +222,72 @@ module Bayonetta
 
   class Normal < LibBin::Structure
     include VectorAccessor
-    attr_accessor :normal
-    attr_accessor :normal_big_orig
-    attr_accessor :normal_small_orig
-    attr_accessor :wide
+    uint32 :data
 
-    def is_bayo2?
-      if __parent.__parent.respond_to?(:is_bayo2?)
-        return __parent.__parent.is_bayo2?
-      elsif __parent.__parent.__parent.respond_to?(:is_bayo2?)
-        return __parent.__parent.__parent.is_bayo2?
-      end
-      raise "Cannot determine if Bayo2 or not!"
+    def self.inherited(subclass)
+      subclass.instance_variable_set(:@fields, @fields.dup)
+    end
+
+    def self.default_wide?
+      false
     end
 
     def initialize
-      @normal = [0.0, 0.0, 0.0]
-      @normal_big_orig = nil
-      @normal_small_orig = nil
-      @wide = false
+      @data = 0
+    end
+
+    def wide
+      defined?(@wide) ? @wide : self.class.default_wide?
+    end
+
+    def wide=(v)
+      @wide = v
+    end
+
+    def normal
+      (defined?(@normal) && @normal) || (@normal = decode_data)
+    end
+
+    def normal=(n)
+      @normal = n
+      reencode_data!
+      n
     end
 
     def x
-      @normal[0]
+      normal[0]
     end
 
     def y
-      @normal[1]
+      normal[1]
     end
 
     def z
-      @normal[2]
+      normal[2]
     end
 
     def x=(v)
-      @normal_big_orig = nil
-      @normal_small_orig = nil
-      @normal[0] = v
+      normal[0] = v
+      reencode_data!
+      v
     end
 
     def y=(v)
-      @normal_big_orig = nil
-      @normal_small_orig = nil
-      @normal[1] = v
+      normal[1] = v
+      reencode_data!
+      v
     end
 
     def z=(v)
-      @normal_big_orig = nil
-      @normal_small_orig = nil
-      @normal[2] = v
-    end
-
-    def __size(position, parent, index)
-      4
+      normal[2] = v
+      reencode_data!
+      v
     end
 
     def normalize(fx, fy, fz)
       nrm = Math::sqrt(fx*fx+fy*fy+fz*fz)
       return [0.0, 0.0, 0.0] if nrm == 0.0
       [fx/nrm, fy/nrm, fz/nrm]
-    end
-
-    def unpack_wide(v)
-      nx = v & ((1<<10)-1)
-      ny = (v >> 10) & ((1<<10)-1)
-      nz = (v >> 20) & ((1<<10)-1)
-      sx = nx & (1<<9)
-      sy = ny & (1<<9)
-      sz = nz & (1<<9)
-      if sx
-        nx ^= sx
-        nx = -(sx-nx)
-      end
-      if sy
-        ny ^= sy
-        ny = -(sy-ny)
-      end
-      if sz
-        nz ^= sz
-        nz = -(sz-nz)
-      end
-
-      mag = ((1<<9)-1).to_f
-      fx = nx.to_f/mag
-      fy = ny.to_f/mag
-      fz = nz.to_f/mag
-
-      normalize(fx, fy, fz)
-    end
-
-    def decode_big_normal(vs)
-      unpack_wide(vs.unpack("L>").first)
-    end
-
-    def decode_small_normal_wide(vs)
-      unpack_wide(vs.unpack("L<").first)
-    end
-
-    def redecode_wide
-      @normals = decode_small_normal_wide(normal_small_orig)
-    end
-
-    def decode_small_normal(v)
-      n = v.unpack("c4")
-      nx = n[3]
-      ny = n[2]
-      nz = n[1]
-      mag = 127.0
-      fx = nx.to_f/mag
-      fy = ny.to_f/mag
-      fz = nz.to_f/mag
-
-      normalize(fx, fy, fz)
     end
 
     def clamp(v, max, min)
@@ -345,45 +299,90 @@ module Bayonetta
       v
     end
 
-    def pack_wide(normal)
-        fx = normal[0]
-        fy = normal[1]
-        fz = normal[2]
-        mag = (1<<9)-1
-        nx = (fx*(mag).to_f).to_i
-        ny = (fy*(mag).to_f).to_i
-        nz = (fz*(mag).to_f).to_i
-        nx = clamp(nx, mag, -1-mag)
-        ny = clamp(ny, mag, -1-mag)
-        nz = clamp(nz, mag, -1-mag)
-        mask = (1<<10)-1
-        v = 0
-        v |= nz & mask
-        v <<= 10
-        v |= ny & mask
-        v <<= 10
-        v |= nx & mask
-        v
+    def unpack_wide(v)
+      nx = v & 0x3ff
+      ny = (v >> 10) & 0x3ff
+      nz = (v >> 20) & 0x3ff
+      nx -= 0x400 if nx >= 0x200
+      ny -= 0x400 if ny >= 0x200
+      nz -= 0x400 if nz >= 0x200
+      normalize(nx / 511.0, ny / 511.0, nz / 511.0)
+    end
+
+    def unpack_narrow(v)
+      nz = (v >> 8) & 0xff
+      ny = (v >> 16) & 0xff
+      nx = (v >> 24) & 0xff
+      nz -= 0x100 if nz >= 0x80
+      ny -= 0x100 if ny >= 0x80
+      nx -= 0x100 if nx >= 0x80
+      normalize(nx / 127.0, ny / 127.0, nz / 127.0)
+    end
+
+    def pack_wide(n)
+      nx = clamp((n[0] * 511.0).to_i, 511, -512)
+      ny = clamp((n[1] * 511.0).to_i, 511, -512)
+      nz = clamp((n[2] * 511.0).to_i, 511, -512)
+      ((nz & 0x3ff) << 20) | ((ny & 0x3ff) << 10) | (nx & 0x3ff)
+    end
+
+    def pack_narrow(n)
+      nx = clamp((n[0] * 127.0).to_i, 127, -128)
+      ny = clamp((n[1] * 127.0).to_i, 127, -128)
+      nz = clamp((n[2] * 127.0).to_i, 127, -128)
+      ((nx & 0xff) << 24) | ((ny & 0xff) << 16) | ((nz & 0xff) << 8)
+    end
+
+    def decode_data
+      wide ? unpack_wide(@data) : unpack_narrow(@data)
+    end
+
+    def reencode_data!
+      @data = wide ? pack_wide(normal) : pack_narrow(normal)
+    end
+
+    def redecode_wide
+      @wide = true
+      @normal = nil
+    end
+
+    def to_wide!
+      return self if wide
+      n = normal
+      @wide = true
+      @data = pack_wide(n)
+      self
+    end
+
+    def to_narrow!
+      return self unless wide
+      n = normal
+      @wide = false
+      @data = pack_narrow(n)
+      self
+    end
+
+    def decode_big_normal(vs)
+      unpack_wide(vs.unpack("L>").first)
+    end
+
+    def decode_small_normal_wide(vs)
+      unpack_wide(vs.unpack("L<").first)
+    end
+
+    def decode_small_normal(v)
+      unpack_narrow(v.unpack("L<").first)
     end
 
     def encode_small_normal_wide(normal)
-        [pack_wide(normal)].pack("L<")
+      [pack_wide(normal)].pack("L<")
     end
 
     def encode_small_normal(normal)
-      if @wide
+      if wide
         encode_small_normal_wide(normal)
       else
-        fx = normal[0]
-        fy = normal[1]
-        fz = normal[2]
-        nx = (fx*127.0).to_i
-        ny = (fy*127.0).to_i
-        nz = (fz*127.0).to_i
-        nx = clamp(nx, 127, -128)
-        ny = clamp(ny, 127, -128)
-        nz = clamp(nz, 127, -128)
-        [0, nz, ny, nx].pack("c4")
+        [pack_narrow(normal)].pack("L<")
       end
     end
 
@@ -391,65 +390,30 @@ module Bayonetta
       [pack_wide(normal)].pack("L>")
     end
 
-    def load_normal
-      s = __input.read(4)
-      if __input_big
-        @normal_big_orig = s
-        @normal_small_orig = nil
-        @normal = decode_big_normal(s)
-      else
-        @normal_small_orig = s
-        @normal_big_orig = nil
-        if is_bayo2?
-          @normal = decode_small_normal_wide(s)
-        else
-          @normal = decode_small_normal(s)
-        end
-      end
-    end
-
-    def dump_normal
-      s2 =
-        if __output_big
-          if @normal_big_orig
-            @normal_big_orig
-          elsif is_bayo2? && @normal_small_orig
-            @normal_small_orig.reverse
-          else
-            encode_big_normal(@normal)
-          end
-        else
-          if @normal_small_orig
-            @normal_small_orig
-          elsif is_bayo2?
-            @normal_big_orig ? @normal_big_orig.reverse : encode_small_normal_wide(@normal)
-          else
-            encode_small_normal(@normal)
-          end
-        end
-      __output.write(s2)
-    end
-
-    def convert_normal
-      load_normal
-      dump_normal
-    end
-
-    def __convert_fields
-      convert_normal
-    end
-
-    def __load_fields
-      load_normal
-    end
-
-    def __dump_fields
-      dump_normal
-    end
-
-
     def to_a
       [x, y, z]
+    end
+  end
+
+  class NormalWide < Normal
+    def self.default_wide?
+      true
+    end
+  end
+
+  class NormalSwap < Normal
+    def __convert_fields
+      raw = LibBin::Structure::UInt32.load(__input, __input_big)
+      if __input_big
+        @normal = unpack_wide(raw)
+        @wide = false
+        @data = pack_narrow(@normal)
+      else
+        @normal = unpack_narrow(raw)
+        @wide = true
+        @data = pack_wide(@normal)
+      end
+      LibBin::Structure::UInt32.dump(@data, __output, __output_big)
     end
   end
 
@@ -743,12 +707,29 @@ module Bayonetta
   }
 
   VERTEX_FIELDS_LE = VERTEX_FIELDS.merge(
+    normal_t: [ NormalWide, 4 ],
     tangents_t: [ TangentsLE, 4 ],
     bone_infos_t: [ BoneInfosLE, 8 ],
     color_t: [ ColorLE, 4 ]
   )
 
-  def self.coerce_vertex_field(val, little_endian)
+  VERTEX_FIELDS_BE = VERTEX_FIELDS.merge(
+    normal_t: [ NormalWide, 4 ]
+  )
+
+  VERTEX_FIELDS_SWAP = VERTEX_FIELDS.merge(
+    normal_t: [ NormalSwap, 4 ]
+  )
+
+  def self.coerce_vertex_field(val, little_endian, wide_normals = little_endian)
+    if val.is_a?(Normal)
+      if val.wide != wide_normals
+        n = wide_normals ? NormalWide::new : Normal::new
+        n.normal = val.normal.dup
+        return n
+      end
+      return val
+    end
     if little_endian
       case val
       when ColorLE, TangentsLE, BoneInfosLE then val
@@ -1188,7 +1169,16 @@ module Bayonetta
         return [@vertex_type, @vertex_ex_type]
       else
         types = VERTEX_TYPES[ [ @header.u_b, @header.vertex_ex_data_size, @header.vertex_ex_data] ]
-        vfields = is_bayo2? ? VERTEX_FIELDS_LE : VERTEX_FIELDS
+        vfields =
+          if is_bayo2?
+            VERTEX_FIELDS_LE
+          elsif @__converting_endian
+            VERTEX_FIELDS_SWAP
+          elsif was_big?
+            VERTEX_FIELDS_BE
+          else
+            VERTEX_FIELDS
+          end
         @vertex_type = Class::new(LibBin::Structure)
         @vertex_size = 0
         if types[0]
@@ -1242,7 +1232,9 @@ module Bayonetta
     end
 
     def set_vertex_field(field, vi, val)
-      val = Bayonetta.coerce_vertex_field(val, is_bayo2?)
+      wide_normals = is_bayo2? || was_big? ||
+        (@vertexes && @vertexes.first && @vertexes.first.respond_to?(:normal) && @vertexes.first.normal && @vertexes.first.normal.wide)
+      val = Bayonetta.coerce_vertex_field(val, is_bayo2?, wide_normals)
       if @vertexes[vi].respond_to?(field)
         return @vertexes[vi].send(:"#{field}=", val)
       elsif @vertexes_ex_data && @vertexes_ex_data[vi].respond_to?(field)
@@ -1275,7 +1267,9 @@ module Bayonetta
 
       wmb = self::new
       wmb.instance_variable_set(:@__was_big, input_big)
+      wmb.instance_variable_set(:@__converting_endian, input_big != output_big)
       wmb.__convert(input, output, input_big, output_big)
+      wmb.instance_variable_set(:@__converting_endian, false)
 
       input.close unless input_name.respond_to?(:read) && input_name.respond_to?(:seek)
       output.close unless output_name.respond_to?(:write) && output_name.respond_to?(:seek)
@@ -1341,6 +1335,7 @@ module Bayonetta
       end
       output.rewind
 
+      saved_normals = nil
       if was_big? != output_big
         if output_big
           u_a = header.u_a
@@ -1349,12 +1344,22 @@ module Bayonetta
           u_a = header.u_a
           header.u_a = 0
         end
+        if !is_bayo2? && @vertexes && @vertexes.first && @vertexes.first.respond_to?(:normal)
+          saved_normals = @vertexes.collect { |v| [v.normal.data, v.normal.wide] }
+          @vertexes.each { |v| output_big ? v.normal.to_wide! : v.normal.to_narrow! }
+        end
       end
       __set_dump_state(output, output_big, nil, nil)
       __dump_fields
       __unset_dump_state
       if was_big? != output_big
         header.u_a = u_a
+        if saved_normals
+          @vertexes.each_with_index { |v, i|
+            v.normal.data = saved_normals[i][0]
+            v.normal.wide = saved_normals[i][1]
+          }
+        end
       end
 
       sz = output.size
@@ -1375,36 +1380,20 @@ module Bayonetta
 
     def check_normals
       return self if @__was_big
-      wide_normals = false
-      @vertexes.each { |v|
-        if v.normal.normal_small_orig.bytes.first != 0
-          wide_normals = true
-        end
-      }
+      wide_normals = @vertexes.any? { |v| (v.normal.data & 0xff) != 0 }
       if wide_normals
-        @vertexes.each { |v|
-          v.normal.wide = true
-          v.normal.redecode_wide
-        }
+        @vertexes.each { |v| v.normal.redecode_wide }
       end
       self
     end
 
     def normals_to_wide
-      @vertexes.each { |v|
-        v.normal.wide = true
-        v.normal.normal_big_orig = nil
-        v.normal.normal_small_orig = nil
-      }
+      @vertexes.each { |v| v.normal.to_wide! }
       self
     end
 
     def normals_to_narrow
-      @vertexes.each { |v|
-        v.normal.wide = false
-        v.normal.normal_big_orig = nil
-        v.normal.normal_small_orig = nil
-      }
+      @vertexes.each { |v| v.normal.to_narrow! }
       self
     end
 
