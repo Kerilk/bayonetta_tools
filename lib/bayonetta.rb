@@ -1,4 +1,4 @@
-require 'libbin'
+require_relative 'bayonetta/require_libbin'
 require_relative 'bayonetta/linalg'
 require_relative 'bayonetta/endianness'
 require_relative 'bayonetta/alignment'
