@@ -1,6 +1,6 @@
 #!ruby
 require 'win32-mmap'
-require 'libbin'
+require_relative 'lib/bayonetta/require_libbin'
 
 include Win32
 
