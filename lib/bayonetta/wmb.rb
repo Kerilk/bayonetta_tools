@@ -8,10 +8,6 @@ module Bayonetta
   class UByteList < LibBin::Structure
     uint32 :data
 
-    def self.inherited(subclass)
-      subclass.instance_variable_set(:@fields, @fields.dup)
-    end
-
     def initialize
       @data = 0
     end
@@ -213,7 +209,7 @@ module Bayonetta
     half :x
     half :y
     half :z
-    half :dummy
+    skip 2
 
     def to_a
       [x, y, z]
@@ -223,10 +219,6 @@ module Bayonetta
   class Normal < LibBin::Structure
     include VectorAccessor
     uint32 :data
-
-    def self.inherited(subclass)
-      subclass.instance_variable_set(:@fields, @fields.dup)
-    end
 
     def self.default_wide?
       false
@@ -403,8 +395,8 @@ module Bayonetta
 
   class NormalSwap < Normal
     def __convert_fields
-      raw = LibBin::Structure::UInt32.load(__input, __input_big)
-      if __input_big
+      raw = LibBin::UInt32.load(__input, endian: __input_endian, parent: self)
+      if __input_endian == :big
         @normal = unpack_wide(raw)
         @wide = false
         @data = pack_narrow(@normal)
@@ -413,7 +405,7 @@ module Bayonetta
         @wide = true
         @data = pack_wide(@normal)
       end
-      LibBin::Structure::UInt32.dump(@data, __output, __output_big)
+      LibBin::UInt32.dump(@data, __output, endian: __output_endian, parent: self)
     end
   end
 
@@ -547,80 +539,86 @@ module Bayonetta
       t
     end
 
-    def __size(position = 0, parent = nil, index = nil)
+    def __size(previous_offset: 0, parent: nil, index: nil)
       sz = super()
       if @second_levels
         @second_levels.each { |e|
-          sz += e.__size(position, parent, index)
+          sz += e.__size(previous_offset: previous_offset, parent: parent, index: index)
         }
       end
       if @third_levels
         @third_levels.each { |e|
-          sz += e.__size(position, parent, index)
+          sz += e.__size(previous_offset: previous_offset, parent: parent, index: index)
         }
       end
       sz
     end
 
-    def __convert(input, output, input_big, output_big, parent, index, level = 1)
-      __set_convert_state(input, output, input_big, output_big, parent, index)
-      __convert_fields
-      if level == 1
-        @second_levels = []
-        @offsets.each { |o|
-          if o != -1
-            t = self.class::new
-            t.__convert(input, output, input_big, output_big, self, nil, level+1)
-            @second_levels.push t
-          end
-        }
-        @third_levels = []
-        @second_levels.each { |l|
-          l.offsets.each { |o|
+    def __convert(input, output, input_endian: nil, output_endian: nil, parent: nil, index: nil, level: 1)
+      __set_convert_state(input, output, input_endian: input_endian, output_endian: output_endian, parent: parent, index: index)
+      begin
+        __convert_fields
+        if level == 1
+          @second_levels = []
+          @offsets.each { |o|
             if o != -1
               t = self.class::new
-              t.__convert(input, output, input_big, output_big, self, nil, level+2)
-              @third_levels.push t
+              t.__convert(input, output, input_endian: __input_endian, output_endian: __output_endian, parent: self, index: nil, level: level+1)
+              @second_levels.push t
             end
           }
-        }
-        decode
-      else
-        @second_levels = nil
-        @third_levels = nil
+          @third_levels = []
+          @second_levels.each { |l|
+            l.offsets.each { |o|
+              if o != -1
+                t = self.class::new
+                t.__convert(input, output, input_endian: __input_endian, output_endian: __output_endian, parent: self, index: nil, level: level+2)
+                @third_levels.push t
+              end
+            }
+          }
+          decode
+        else
+          @second_levels = nil
+          @third_levels = nil
+        end
+      ensure
+        __unset_convert_state
       end
-      __unset_convert_state
       self
     end
 
-    def __load(input, input_big, parent, index, level = 1)
-      __set_load_state(input, input_big, parent, index)
-      __load_fields
-      if level == 1
-        @second_levels = []
-        @offsets.each { |o|
-          if o != -1
-            t = self.class::new
-            t.__load(input, input_big, self, nil, level+1)
-            @second_levels.push t
-          end
-        }
-        @third_levels = []
-        @second_levels.each { |l|
-          l.offsets.each { |o|
+    def __load(input, endian: nil, parent: nil, index: nil, level: 1)
+      __set_load_state(input, endian: endian, parent: parent, index: index)
+      begin
+        __load_fields
+        if level == 1
+          @second_levels = []
+          @offsets.each { |o|
             if o != -1
               t = self.class::new
-              t.__load(input, input_big, self, nil, level+2)
-              @third_levels.push t
+              t.__load(input, endian: __input_endian, parent: self, index: nil, level: level+1)
+              @second_levels.push t
             end
           }
-        }
-        decode
-      else
-        @second_levels = nil
-        @third_levels = nil
+          @third_levels = []
+          @second_levels.each { |l|
+            l.offsets.each { |o|
+              if o != -1
+                t = self.class::new
+                t.__load(input, endian: __input_endian, parent: self, index: nil, level: level+2)
+                @third_levels.push t
+              end
+            }
+          }
+          decode
+        else
+          @second_levels = nil
+          @third_levels = nil
+        end
+      ensure
+        __unset_load_state
       end
-      __unset_load_state
       self
     end
 
@@ -675,21 +673,25 @@ module Bayonetta
     end
     private :encode
 
-    def __dump(output, output_big, parent, index, level = 1)
-      __set_dump_state(output, output_big, parent, index)
-      encode if level == 1
-      __dump_fields
-      if @second_levels
-        @second_levels.each { |e|
-          e.__dump(output, output_big, self, nil, level+1)
-        }
+    def __dump(output, endian: nil, parent: nil, index: nil, level: 1)
+      __set_dump_state(output, endian: endian, parent: parent, index: index)
+      begin
+        encode if level == 1
+        __dump_fields
+        if @second_levels
+          @second_levels.each { |e|
+            e.__dump(output, endian: __output_endian, parent: self, index: nil, level: level+1)
+          }
+        end
+        if @third_levels
+          @third_levels.each { |e|
+            e.__dump(output, endian: __output_endian, parent: self, index: nil, level: level+2)
+          }
+        end
+      ensure
+        __unset_dump_state
       end
-      if @third_levels
-        @third_levels.each { |e|
-          e.__dump(output, output_big, self, nil, level+2)
-        }
-      end
-      __unset_dump_state
+      self
     end
 
   end
@@ -786,6 +788,7 @@ module Bayonetta
     include Alignment
 
     VERTEX_TYPES = {}
+    VERTEX_TYPE_CACHE = {}
     VERTEX_TYPES.update( YAML::load_file(File.join( File.dirname(__FILE__), 'vertex_types.yaml')) )
     VERTEX_TYPES.update( YAML::load_file(File.join( File.dirname(__FILE__), 'vertex_types2.yaml')) )
 
@@ -806,7 +809,7 @@ module Bayonetta
       uint32 :material_data,
         length: '(..\materials_offsets[__index+1] ? ..\materials_offsets[__index+1] - ..\materials_offsets[__index] - 4 : ..\header\offset_meshes_offsets - __position - 4)/4'
 
-      def __size(position = 0, parent = nil, index = nil)
+      def __size(previous_offset: 0, parent: nil, index: nil)
         return 2 + 2 + @material_data.length * 4
       end
     end
@@ -1036,6 +1039,7 @@ module Bayonetta
     end
 
     class Mesh < LibBin::Structure
+      include Alignment
       register_field :header, MeshHeader
       uint32         :batch_offsets, length: 'header\num_batch',
                      offset: '__position + header\offset_batch_offsets'
@@ -1048,7 +1052,7 @@ module Bayonetta
         @batches = []
       end
 
-      def __size(position = 0, parent = nil, index = nil)
+      def __size(previous_offset: 0, parent: nil, index: nil)
         sz = @header.offset_batch_offsets
         sz += @header.num_batch * 4
         sz = align(sz, 0x20)
@@ -1165,38 +1169,49 @@ module Bayonetta
     end
 
     def get_vertex_types
-      if @vertex_type
-        return [@vertex_type, @vertex_ex_type]
-      else
+      return [@vertex_type, @vertex_ex_type] if @vertex_type
+      mode =
+        if is_bayo2?
+          :bayo2
+        elsif @__converting_endian
+          :swap
+        elsif was_big?
+          :be
+        else
+          :le
+        end
+      key = [mode, @header.u_b, @header.vertex_ex_data_size, @header.vertex_ex_data]
+      cached = VERTEX_TYPE_CACHE[key]
+      unless cached
         types = VERTEX_TYPES[ [ @header.u_b, @header.vertex_ex_data_size, @header.vertex_ex_data] ]
         vfields =
-          if is_bayo2?
-            VERTEX_FIELDS_LE
-          elsif @__converting_endian
-            VERTEX_FIELDS_SWAP
-          elsif was_big?
-            VERTEX_FIELDS_BE
-          else
-            VERTEX_FIELDS
+          case mode
+          when :bayo2 then VERTEX_FIELDS_LE
+          when :swap  then VERTEX_FIELDS_SWAP
+          when :be    then VERTEX_FIELDS_BE
+          else             VERTEX_FIELDS
           end
-        @vertex_type = Class::new(LibBin::Structure)
-        @vertex_size = 0
+        vtype = Class::new(LibBin::Structure)
+        vsize = 0
         if types[0]
           types[0].each { |name, type|
-            @vertex_type.register_field(name, vfields[type][0])
-            @vertex_size += vfields[type][1]
+            vtype.register_field(name, vfields[type][0])
+            vsize += vfields[type][1]
           }
         end
-        @vertex_ex_type = Class::new(LibBin::Structure)
-        @vertex_ex_size = 0
+        vextype = Class::new(LibBin::Structure)
+        vexsize = 0
         if types[1]
           types[1].each { |name, type|
-            @vertex_ex_type.register_field(name, vfields[type][0])
-            @vertex_ex_size += vfields[type][1]
+            vextype.register_field(name, vfields[type][0])
+            vexsize += vfields[type][1]
           }
         end
-        return [@vertex_type, @vertex_ex_type]
+        cached = [vtype, vsize, vextype, vexsize]
+        VERTEX_TYPE_CACHE[key] = cached
       end
+      @vertex_type, @vertex_size, @vertex_ex_type, @vertex_ex_size = cached
+      return [@vertex_type, @vertex_ex_type]
     end
 
     def get_vertex_fields
@@ -1268,7 +1283,7 @@ module Bayonetta
       wmb = self::new
       wmb.instance_variable_set(:@__was_big, input_big)
       wmb.instance_variable_set(:@__converting_endian, input_big != output_big)
-      wmb.__convert(input, output, input_big, output_big)
+      wmb.__convert(input, output, input_endian: input_big ? :big : :little, output_endian: output_big ? :big : :little)
       wmb.instance_variable_set(:@__converting_endian, false)
 
       input.close unless input_name.respond_to?(:read) && input_name.respond_to?(:seek)
@@ -1278,21 +1293,21 @@ module Bayonetta
 
     def self.load(input_name)
       if input_name.respond_to?(:read) && input_name.respond_to?(:seek)
-        input = input_name
+        return WMB3File::load(input_name) if is_wmb3?(input_name)
+        raw = input_name.read
       else
-        input = File.open(input_name, "rb")
+        raw = File.binread(input_name)
+        if is_wmb3?(raw)
+          wmb = WMB3File::new
+          wmb.instance_variable_set(:@__was_big, false)
+          return wmb.__load(raw, endian: :little)
+        end
       end
-      if is_wmb3?(input)
-        input.close unless input_name.respond_to?(:read) && input_name.respond_to?(:seek)
-        return WMB3File::load(input_name)
-      end
-      input = StringIO::new(input.read, "rb")
-      input_big = validate_endianness(input)
+      input_big = validate_endianness(raw)
 
       wmb = self::new
       wmb.instance_variable_set(:@__was_big, input_big)
-      wmb.__load(input, input_big)
-      input.close unless input_name.respond_to?(:read) && input_name.respond_to?(:seek)
+      wmb.__load(raw, endian: input_big ? :big : :little)
 
       wmb
     end
@@ -1306,15 +1321,13 @@ module Bayonetta
     end
 
     def self.is_wmb3?(input)
-      input.rewind
-      id = input.read(4).unpack("a4").first
-      input.rewind
+      id = LibBin::UInt8.load(input, offset: 0, length: 4).pack("C4")
+      input.rewind if input.respond_to?(:rewind)
       return id == "WMB3".b || id == "3BMW".b
     end
 
     def self.validate_endianness(input)
-      input.rewind
-      id = input.read(4).unpack("a4").first
+      id = LibBin::UInt8.load(input, offset: 0, length: 4).pack("C4")
       case id
       when "WMB\0".b
         input_big = false
@@ -1323,7 +1336,7 @@ module Bayonetta
       else
         raise "Invalid file type #{id}!"
       end
-      input.rewind
+      input.rewind if input.respond_to?(:rewind)
       input_big
     end
 
@@ -1349,9 +1362,7 @@ module Bayonetta
           @vertexes.each { |v| output_big ? v.normal.to_wide! : v.normal.to_narrow! }
         end
       end
-      __set_dump_state(output, output_big, nil, nil)
-      __dump_fields
-      __unset_dump_state
+      __dump(output, endian: output_big ? :big : :little)
       if was_big? != output_big
         header.u_a = u_a
         if saved_normals

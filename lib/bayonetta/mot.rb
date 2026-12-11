@@ -135,6 +135,7 @@ module Bayonetta
   end
 
   class MOT2File < LibBin::Structure
+    include Alignment
     include MOTDecoder
     include MOTRemaper
 
@@ -194,15 +195,10 @@ module Bayonetta
 
     class Key4 < LibBin::Structure
       uint16 :index
-      uint16 :dummy
+      skip 2
       float :p
       float :m0
       float :m1
-
-      def __size
-        16
-      end
-
     end
 
     class Interpolation4 < LibBin::Structure
@@ -211,7 +207,7 @@ module Bayonetta
       include KeyFrameInterpolate
       register_field :keys, Key4, count: '..\records[__index]\num_keys'
 
-      def __size
+      def __size(previous_offset: 0, parent: nil, index: nil)
         @keys.length * 16
       end
 
@@ -236,7 +232,7 @@ module Bayonetta
       float :dm1
       register_field :keys, Key5, count: '..\records[__index]\num_keys'
 
-      def __size
+      def __size(previous_offset: 0, parent: nil, index: nil)
         24 + @keys.length * 8
       end
 
@@ -261,7 +257,7 @@ module Bayonetta
       pghalf :dm1
       register_field :keys, Key6, count: '..\records[__index]\num_keys'
 
-      def __size
+      def __size(previous_offset: 0, parent: nil, index: nil)
         12 + @keys.length * 4
       end
 
@@ -286,25 +282,17 @@ module Bayonetta
       pghalf :dm1
       register_field :keys, Key7, count: '..\records[__index]\num_keys'
 
-      def __size
+      def __size(previous_offset: 0, parent: nil, index: nil)
         12 + @keys.length * 4
       end
 
     end
 
     class Key8 < LibBin::Structure
-      uint8 :index_proxy, count: 2
+      uint16_be :index
       uint8 :cp
       uint8 :cm0
       uint8 :cm1
-      def index
-        @index_proxy.pack("C2").unpack("S>").first
-      end
-
-      def index=(v)
-        @index_proxy = [v].pack("S>").unpack("C2")
-        v
-      end
     end
 
     class Interpolation8 < LibBin::Structure
@@ -319,8 +307,8 @@ module Bayonetta
       pghalf :dm1
       register_field :keys, Key8, count: '..\records[__index]\num_keys'
 
-      def __size
-        12 + @keys.length * 4
+      def __size(previous_offset: 0, parent: nil, index: nil)
+        12 + @keys.length * 5
       end
 
     end
@@ -336,10 +324,6 @@ module Bayonetta
       def value
         raise "Only animation track 1 have a value" unless @interpolation_type == 0 
         [@offset].pack("L").unpack("F").first
-      end
-
-      def __size
-        12
       end
     end
 
@@ -357,61 +341,31 @@ module Bayonetta
     register_field :header, Header
     register_field :records, Record, count: 'header\num_records', offset: 'header\offset_records'
     register_field :terminator, Record, offset: 'header\offset_records + 12*header\num_records'
-    register_field :interpolations,
-      'interpolation_type_selector(records[__iterator]\interpolation_type)',
+    choice :interpolations, 'records[__iterator]\interpolation_type',
+      { -1 => nil, 0 => nil,
+        1 => Interpolation1, 2 => Interpolation2, 3 => Interpolation3,
+        4 => Interpolation4, 5 => Interpolation5, 6 => Interpolation6,
+        7 => Interpolation7, 8 => Interpolation8 },
       count: 'header\num_records', sequence: true,
-      offset: 'records[__iterator]\offset + header\offset_records + 12*__iterator',
-      condition: 'records[__iterator]\interpolation_type != 0 && records[__iterator]\interpolation_type != -1'
-
-    def interpolation_type_selector(interpolation_type)
-      interpolation = nil
-      case interpolation_type
-      when 1
-        interpolation = Interpolation1
-      when 2
-        interpolation = Interpolation2
-      when 3
-        interpolation = Interpolation3
-      when 4
-        interpolation = Interpolation4
-      when 5
-        interpolation = Interpolation5
-      when 6
-        interpolation = Interpolation6
-      when 7
-        interpolation = Interpolation7
-      when 8
-        interpolation = Interpolation8
-      when -1, 0
-        interpolation = nil
-      else
-        raise "Unknown interpolation type: #{interpolation_type}, please report!"
-      end
-      interpolation
-    end
+      offset: 'records[__iterator]\offset + header\offset_records + 12*__iterator'
 
     def self.is_bayo2?(f)
-      f.rewind
-      id = f.read(4)
+      id = LibBin::UInt8.load(f, offset: 0, length: 4).pack("C4")
       raise "Invalid id #{id.inspect}!" if id != "mot\0".b
-      uint = "L"
-      version = f.read(4).unpack(uint).first
-      f.rewind
-      return true if version == 0x20120405 || version == 0x05041220
-      return false
+      version = LibBin::UInt32.load(f, endian: :little, offset: 4)
+      f.rewind if f.respond_to?(:rewind)
+      version == 0x20120405 || version == 0x05041220
     end
 
     def self.is_big?(f)
-      f.rewind
-      block = lambda { |int|
-        id = f.read(4)
-        raise "Invalid id #{id.inspect}!" if id != "mot\0".b
-        f.read(4).unpack(int).first == 0x20120405
+      id = LibBin::UInt8.load(f, offset: 0, length: 4).pack("C4")
+      raise "Invalid id #{id.inspect}!" if id != "mot\0".b
+      block = lambda { |endian|
+        LibBin::Int32.load(f, endian: endian, offset: 4) == 0x20120405
       }
-      big = block.call("l>")
-      f.rewind
-      small = block.call("l<")
-      f.rewind
+      big = block.call(:big)
+      small = block.call(:little)
+      f.rewind if f.respond_to?(:rewind)
       raise "Invalid data!" unless big ^ small
       return big
     end
@@ -430,32 +384,24 @@ module Bayonetta
       else
         mot = self::new
       end
-      mot.__convert(input, output, input_big, output_big)
+      mot.__convert(input, output, input_endian: input_big ? :big : :little, output_endian: output_big ? :big : :little)
 
       input.close
       output.close
     end
 
-    def self.load(input_name)
-      if input_name.respond_to?(:read) && input_name.respond_to?(:seek)
-        input = input_name
-      else
-        input = File.open(input_name, "rb")
-      end
-
-      unless is_bayo2?(input)
-        input.close unless input_name.respond_to?(:read) && input_name.respond_to?(:seek)
-        return MOTFile::load(input_name)
-      end
-
+    def self.load_input(input)
       input_big = is_big?(input)
-
       mot = self::new
       mot.instance_variable_set(:@__was_big, input_big)
-      mot.__load(input, input_big)
-      input.close unless input_name.respond_to?(:read) && input_name.respond_to?(:seek)
-
+      mot.__load(input, endian: input_big ? :big : :little)
       mot
+    end
+
+    def self.load(input_name)
+      input = (input_name.respond_to?(:read) && input_name.respond_to?(:seek)) ? input_name : File.binread(input_name)
+      return MOTFile::load_input(input) unless is_bayo2?(input)
+      load_input(input)
     end
 
     def dump(output_name, output_big = false)
@@ -466,9 +412,7 @@ module Bayonetta
       end
       output.rewind
 
-      __set_dump_state(output, output_big, nil, nil)
-      __dump_fields
-      __unset_dump_state
+      __dump(output, endian: output_big ? :big : :little)
       sz = output.size
       sz = align(sz, 0x4)
       if sz > output.size
@@ -533,7 +477,7 @@ module Bayonetta
       float :dm1
       register_field :keys, Key4, count: '..\records[__index]\num_keys'
 
-      def __size
+      def __size(previous_offset: 0, parent: nil, index: nil)
         24 + @keys.length*8
       end
 
@@ -551,11 +495,6 @@ module Bayonetta
         @cm0 = 0
         @cm1 = 0
       end
-
-      def __size
-        4
-      end
-
     end
 
     class Interpolation6 < LibBin::Structure
@@ -570,7 +509,7 @@ module Bayonetta
       pghalf :dm1
       register_field :keys, Key6, count: '..\records[__index]\num_keys'
 
-      def __size
+      def __size(previous_offset: 0, parent: nil, index: nil)
         12 + @keys.length*4
       end
 
@@ -578,23 +517,17 @@ module Bayonetta
 
     class Key7 < LibBin::Structure
       uint16 :index
-      uint8 :dummy
+      skip 1
       uint8 :cp
       uint8 :cm0
       uint8 :cm1
 
       def initialize
         @index = 0
-        @dummy = 0
         @cp = 0
         @cm0 = 0
         @cm1 = 0
       end
-
-      def __size
-        6
-      end
-
     end
 
     class Interpolation7 < LibBin::Structure
@@ -609,7 +542,7 @@ module Bayonetta
       pghalf :dm1
       register_field :keys, Key7, count: '..\records[__index]\num_keys'
 
-      def __size
+      def __size(previous_offset: 0, parent: nil, index: nil)
         12 + @keys.length * 6
       end
 
@@ -627,10 +560,6 @@ module Bayonetta
         raise "Only animation track 1 have a value" unless @interpolation_type == 0 
         [@offset].pack("L").unpack("F").first
       end
-
-      def __size
-        12
-      end
     end
 
     class Header < LibBin::Structure
@@ -643,56 +572,29 @@ module Bayonetta
 
     register_field :header, Header
     register_field :records, Record, count: 'header\num_records', offset: 'header\offset_records'
-    register_field :interpolations,
-      'interpolation_type_selector(records[__iterator]\interpolation_type)',
+    choice :interpolations, 'records[__iterator]\interpolation_type',
+      { -1 => nil, 0 => nil,
+        1 => Interpolation1, 4 => Interpolation4, 6 => Interpolation6, 7 => Interpolation7 },
       count: 'header\num_records',
       sequence: true,
-      offset: 'records[__iterator]\offset',
-      condition: 'records[__iterator]\interpolation_type != 0'
-
-    def interpolation_type_selector(interpolation_type)
-      interpolation = nil
-      case interpolation_type
-      when 1
-        interpolation = Interpolation1
-      when 4
-        interpolation = Interpolation4
-      when 6
-        interpolation = Interpolation6
-      when 7
-        interpolation = Interpolation7
-      when -1, 0
-        interpolation = nil
-      else
-        raise "Unknown interpolation type: #{interpolation_type}, please report!"
-      end
-    end
+      offset: 'records[__iterator]\offset'
 
     def self.is_bayo2?(f)
-      f.rewind
-      id = f.read(4)
-      raise "Invalid id #{id.inspect}!" if id != "mot\0".b
-      uint = "L"
-      version = f.read(4).unpack(uint).first
-      f.rewind
-      return true if version == 0x20120405 || version == 0x05041220
-      return false
+      MOT2File.is_bayo2?(f)
     end
 
     def self.is_big?(f)
-      f.rewind
-      block = lambda { |int|
-        id = f.read(4)
-        raise "Invalid id #{id.inspect}!" if id != "mot\0".b
-        f.read(4)
-        offset_records = f.read(4).unpack(int).first
-        num_records = f.read(4).unpack(int).first
-        num_records >= 0 && num_records*12 < f.size && offset_records > 0 && offset_records < f.size
+      id = LibBin::UInt8.load(f, offset: 0, length: 4).pack("C4")
+      raise "Invalid id #{id.inspect}!" if id != "mot\0".b
+      f_size = f.is_a?(String) ? f.bytesize : f.size
+      block = lambda { |endian|
+        offset_records = LibBin::Int32.load(f, endian: endian, offset: 8)
+        num_records = LibBin::Int32.load(f, endian: endian, offset: 12)
+        num_records >= 0 && num_records*12 < f_size && offset_records > 0 && offset_records < f_size
       }
-      big = block.call("l>")
-      f.rewind
-      small = block.call("l<")
-      f.rewind
+      big = block.call(:big)
+      small = block.call(:little)
+      f.rewind if f.respond_to?(:rewind)
       raise "Invalid data!" unless big ^ small
       return big
     end
@@ -711,32 +613,24 @@ module Bayonetta
       else
         mot = self::new
       end
-      mot.__convert(input, output, input_big, output_big)
+      mot.__convert(input, output, input_endian: input_big ? :big : :little, output_endian: output_big ? :big : :little)
 
       input.close
       output.close
     end
 
-    def self.load(input_name)
-      if input_name.respond_to?(:read) && input_name.respond_to?(:seek)
-        input = input_name
-      else
-        input = File.open(input_name, "rb")
-      end
-
-      if is_bayo2?(input)
-        input.close unless input_name.respond_to?(:read) && input_name.respond_to?(:seek)
-        return MOT2File::load(input_name)
-      end
-
+    def self.load_input(input)
       input_big = is_big?(input)
-
       mot = self::new
       mot.instance_variable_set(:@__was_big, input_big)
-      mot.__load(input, input_big)
-      input.close unless input_name.respond_to?(:read) && input_name.respond_to?(:seek)
-
+      mot.__load(input, endian: input_big ? :big : :little)
       mot
+    end
+
+    def self.load(input_name)
+      input = (input_name.respond_to?(:read) && input_name.respond_to?(:seek)) ? input_name : File.binread(input_name)
+      return MOT2File::load_input(input) if is_bayo2?(input)
+      load_input(input)
     end
 
     def was_big?
@@ -751,9 +645,7 @@ module Bayonetta
       end
       output.rewind
 
-      __set_dump_state(output, output_big, nil, nil)
-      __dump_fields
-      __unset_dump_state
+      __dump(output, endian: output_big ? :big : :little)
       output.close unless output_name.respond_to?(:write) && output_name.respond_to?(:seek)
       self
     end

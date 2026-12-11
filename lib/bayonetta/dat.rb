@@ -99,18 +99,18 @@ module Bayonetta
     string :files, 'file_sizes[__iterator]', count: 'header\num_files', offset: 'file_offsets[__iterator]', sequence: true
 
     def self.is_big?(f)
-      f.rewind
+      f_size = f.is_a?(String) ? f.bytesize : f.size
       block = lambda { |big|
-        h = Header::load(f, big)
-        h.offset_file_offsets < f.size &&
-          h.offset_file_names < f.size &&
-          h.offset_file_sizes < f.size &&
-          h.offset_hash_map < f.size
+        f.rewind if f.respond_to?(:rewind)
+        h = Header::load(f, endian: big ? :big : :little)
+        h.offset_file_offsets < f_size &&
+          h.offset_file_names < f_size &&
+          h.offset_file_sizes < f_size &&
+          h.offset_hash_map < f_size
       }
       big = block.call(true)
-      f.rewind
       small = block.call(false)
-      f.rewind
+      f.rewind if f.respond_to?(:rewind)
       raise "Invalid data!" unless big ^ small
       return big
     end
@@ -194,9 +194,9 @@ module Bayonetta
       @header.offset_file_sizes = align(@header.offset_file_sizes, 4)
       if @hash_map
         @header.offset_hash_map = @header.offset_file_sizes + 4 * @header.num_files
-        files_offset = @header.offset_hash_map + @hash_map.__size(@header.offset_hash_map, self)
+        files_offset = @header.offset_hash_map + @hash_map.__size(previous_offset: @header.offset_hash_map, parent: self)
       else
-        @offset_hash_map = 0
+        @header.offset_hash_map = 0
         files_offset = @header.offset_file_sizes + 4 * @header.num_files
       end
       @file_offsets = @header.num_files.times.collect { |i|
@@ -218,17 +218,10 @@ module Bayonetta
     end
 
     def self.load(input_name)
-      if input_name.respond_to?(:read) && input_name.respond_to?(:seek)
-        input = input_name
-      else
-        File.open(input_name, "rb") { |f|
-          input = StringIO::new(f.read, "rb")
-        }
-      end
+      input = (input_name.respond_to?(:read) && input_name.respond_to?(:seek)) ? input_name : File.binread(input_name)
       big = self::is_big?(input)
       dat = self::new(big)
-      dat.__load(input, big)
-      input.close unless input_name.respond_to?(:read) && input_name.respond_to?(:seek)
+      dat.__load(input, endian: big ? :big : :little)
       dat
     end
 
@@ -243,9 +236,7 @@ module Bayonetta
       end
       output.rewind
 
-      __set_dump_state(output, @big, nil, nil)
-      __dump_fields
-      __unset_dump_state
+      __dump(output, endian: @big ? :big : :little)
 
       unless output_name.respond_to?(:write) && output_name.respond_to?(:seek)
         File.open(output_name, "wb") { |f|

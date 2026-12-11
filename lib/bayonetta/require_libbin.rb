@@ -1,16 +1,18 @@
 # frozen_string_literal: true
 
 module Bayonetta
-  LIBBIN_VERSION_REQUIREMENT = '~> 2.0'
+  LIBBIN_VERSION_REQUIREMENT = '~> 3.0'
 end
 
-begin
-  gem 'libbin', Bayonetta::LIBBIN_VERSION_REQUIREMENT
-rescue Gem::MissingSpecVersionError => e
-  abort "bayonetta_tools requires libbin #{Bayonetta::LIBBIN_VERSION_REQUIREMENT} (#{e.message}). " \
-        "Install a compatible version with: gem install --user-install 'libbin:#{Bayonetta::LIBBIN_VERSION_REQUIREMENT}'"
-rescue Gem::MissingSpecError
-  # Allow loading libbin directly from $LOAD_PATH (e.g. via -I); verified below.
+unless $LOAD_PATH.any? { |dir| File.exist?(File.join(dir, 'libbin.rb')) }
+  begin
+    gem 'libbin', Bayonetta::LIBBIN_VERSION_REQUIREMENT
+  rescue Gem::MissingSpecVersionError => e
+    abort "bayonetta_tools requires libbin #{Bayonetta::LIBBIN_VERSION_REQUIREMENT} (#{e.message}). " \
+          "Install a compatible version with: gem install --user-install 'libbin:#{Bayonetta::LIBBIN_VERSION_REQUIREMENT}'"
+  rescue Gem::MissingSpecError
+    # Allow loading libbin directly from $LOAD_PATH (e.g. via -I); verified below.
+  end
 end
 
 require 'libbin'

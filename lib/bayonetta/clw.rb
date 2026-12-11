@@ -92,16 +92,13 @@ module Bayonetta
     end
 
     def self.is_big?(f)
-      f.rewind
-      f.size
-      block = lambda { |int|
-        num = f.read(4).unpack(int).first
+      block = lambda { |endian|
+        num = LibBin::Int32.load(f, endian: endian, offset: 0)
         ( num >= 0 ) && ( num < 256 )
       }
-      big = block.call("l>")
-      f.rewind
-      small = block.call("l<")
-      f.rewind
+      big = block.call(:big)
+      small = block.call(:little)
+      f.rewind if f.respond_to?(:rewind)
       raise "Invalid data!" unless big ^ small
       return big
     end
@@ -124,7 +121,7 @@ module Bayonetta
 
       clp = self::new
       clp.instance_variable_set(:@__was_big, input_big)
-      clp.__convert(input, output, input_big, output_big)
+      clp.__convert(input, output, input_endian: input_big ? :big : :little, output_endian: output_big ? :big : :little)
 
       input.close unless input_name.respond_to?(:read) && input_name.respond_to?(:seek)
       output.close unless output_name.respond_to?(:write) && output_name.respond_to?(:seek)
@@ -132,17 +129,12 @@ module Bayonetta
     end
 
     def self.load(input_name)
-      if input_name.respond_to?(:read) && input_name.respond_to?(:seek)
-        input = input_name
-      else
-        input = File.open(input_name, "rb")
-      end
+      input = (input_name.respond_to?(:read) && input_name.respond_to?(:seek)) ? input_name : File.binread(input_name)
       input_big = is_big?(input)
 
       clp = self::new
       clp.instance_variable_set(:@__was_big, input_big)
-      clp.__load(input, input_big)
-      input.close unless input_name.respond_to?(:read) && input_name.respond_to?(:seek)
+      clp.__load(input, endian: input_big ? :big : :little)
       clp
     end
 
@@ -154,9 +146,7 @@ module Bayonetta
       end
       output.rewind
 
-      __set_dump_state(output, output_big, nil, nil)
-      __dump_fields
-      __unset_dump_state
+      __dump(output, endian: output_big ? :big : :little)
 
       output.close unless output_name.respond_to?(:write) && output_name.respond_to?(:seek)
       self

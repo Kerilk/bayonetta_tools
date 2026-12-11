@@ -39,7 +39,7 @@ end.parse!
 
 yaml_wtx_block = lambda{ |big, f|
   begin
-    w = WTBFilePartial::load(f, big)
+    w = WTBFilePartial::load(f, endian: big ? :big : :little)
     w.texture_ids
   rescue
     []
@@ -70,7 +70,7 @@ yaml_dat_block = lambda { |path, fh=nil|
 
 wtx_block = lambda { |big, file_path, f|
   begin
-    w = WTBFilePartial::load(f, big)
+    w = WTBFilePartial::load(f, endian: big ? :big : :little)
     w.texture_ids.each { |id|
       puts "#{file_path}:#{"%08x" % id}"
     }

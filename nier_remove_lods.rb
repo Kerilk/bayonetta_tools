@@ -5,6 +5,7 @@ require_relative 'lib/bayonetta'
 
 module Bayonetta
   class WMB3FilePartial < LibBin::Structure
+    endian :little
     register_field :header, WMB3File::Header
     register_field :lods, WMB3File::Lod, count: 'header\info_lods\number', sequence: true,
                    offset: 'header\info_lods\offset + __iterator * 20'
@@ -13,12 +14,11 @@ module Bayonetta
       if input_name.respond_to?(:read) && input_name.respond_to?(:seek)
         input = input_name
       else
-        input = File.open(input_name, "rb")
+        input = File.binread(input_name)
       end
       wmb = self::new
       wmb.instance_variable_set(:@__was_big, false)
-      wmb.__load(input, false)
-      input.close unless input_name.respond_to?(:read) && input_name.respond_to?(:seek)
+      wmb.__load(input, endian: :little)
       wmb
     end
 

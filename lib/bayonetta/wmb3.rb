@@ -1,6 +1,7 @@
 module Bayonetta
   class WMB3File < LibBin::Structure
     include Alignment
+    endian :little
 
     class MeshMaterialPair < LibBin::Structure
       uint32 :mesh_index
@@ -119,6 +120,7 @@ module Bayonetta
     VERTEX_TYPES.update( YAML::load_file(File.join( File.dirname(__FILE__), 'vertex_types_nier.yaml')) )
 
     class VertexGroup < LibBin::Structure
+      VERTEX_TYPE_CACHE = {}
 
       def is_bayo2? #UByteList are arrays of char really
         true
@@ -145,30 +147,35 @@ module Bayonetta
       end
 
       def get_vertex_types
-        if @vertex_type
-          return [@vertex_type, @vertex_ex_type]
-        else
+        return [@vertex_type, @vertex_ex_type] if @vertex_type
+        cached = VERTEX_TYPE_CACHE[@header.vertex_flags]
+        unless cached
           types = VERTEX_TYPES[ @header.vertex_flags ]
-          @vertex_type = Class::new(LibBin::Structure)
-          @vertex_size = 0
+          vtype = Class::new(LibBin::Structure)
+          vtype.endian :little
+          vsize = 0
           if types[0]
             types[0].each { |name, type|
-              @vertex_type.register_field(name, VERTEX_FIELDS_LE[type][0])
-              @vertex_size += VERTEX_FIELDS_LE[type][1]
+              vtype.register_field(name, VERTEX_FIELDS_LE[type][0])
+              vsize += VERTEX_FIELDS_LE[type][1]
             }
           end
-          raise "Invalid size for vertex data #{@vertex_size} != #{@header.vertex_size}!" if @vertex_size != @header.vertex_size
-          @vertex_ex_type = Class::new(LibBin::Structure)
-          @vertex_ex_size = 0
+          vextype = Class::new(LibBin::Structure)
+          vextype.endian :little
+          vexsize = 0
           if types[1]
             types[1].each { |name, type|
-              @vertex_ex_type.register_field(name, VERTEX_FIELDS_LE[type][0])
-              @vertex_ex_size += VERTEX_FIELDS_LE[type][1]
+              vextype.register_field(name, VERTEX_FIELDS_LE[type][0])
+              vexsize += VERTEX_FIELDS_LE[type][1]
             }
           end
-          raise "Invalid size for ex data #{@vertex_ex_size} != #{@header.vertex_ex_data_size}!" if @vertex_ex_size != @header.vertex_ex_data_size
-          return [@vertex_type, @vertex_ex_type]
+          cached = [vtype, vsize, vextype, vexsize]
+          VERTEX_TYPE_CACHE[@header.vertex_flags] = cached
         end
+        @vertex_type, @vertex_size, @vertex_ex_type, @vertex_ex_size = cached
+        raise "Invalid size for vertex data #{@vertex_size} != #{@header.vertex_size}!" if @vertex_size != @header.vertex_size
+        raise "Invalid size for ex data #{@vertex_ex_size} != #{@header.vertex_ex_data_size}!" if @vertex_ex_size != @header.vertex_ex_data_size
+        return [@vertex_type, @vertex_ex_type]
       end
 
       def get_vertex_field(field, vi)
@@ -724,14 +731,11 @@ module Bayonetta
       if input_name.respond_to?(:read) && input_name.respond_to?(:seek)
         input = input_name
       else
-        File.open(input_name, "rb") { |f|
-          input = StringIO::new(f.read, "rb")
-        }
+        input = File.binread(input_name)
       end
       wmb = self::new
       wmb.instance_variable_set(:@__was_big, false)
-      wmb.__load(input, false)
-      input.close unless input_name.respond_to?(:read) && input_name.respond_to?(:seek)
+      wmb.__load(input, endian: :little)
       wmb
     end
 
@@ -743,9 +747,7 @@ module Bayonetta
       end
       output.rewind
 
-      __set_dump_state(output, output_big, nil, nil)
-      __dump_fields
-      __unset_dump_state
+      __dump(output, endian: output_big ? :big : :little)
 
 
       unless output_name.respond_to?(:write) && output_name.respond_to?(:seek)

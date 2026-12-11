@@ -8,6 +8,6 @@ sudo apt install ruby ruby-dev git build-essential zlib1g-dev libassimp-dev imag
 ```
 You will need the nokogiri, libbin and assimp-ffi gems installed.
 ```bash
-gem install --user-install nokogiri 'libbin:~>2.0' assimp-ffi
+gem install --user-install nokogiri 'libbin:~>3.0' assimp-ffi
 ```
 Additional gem may be needed for some tools, like `zstd-ruby` or `oodle-kraken-ruby` for Astral Chain or Bayonetta 3 archive decompression.
