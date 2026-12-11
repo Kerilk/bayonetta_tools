@@ -4,6 +4,7 @@ require 'set'
 module Bayonetta
 #=begin
   class BXMFile < LibBin::Structure
+    endian :big
 
     class Datum < LibBin::Structure
       uint16 :name_offset
@@ -137,21 +138,14 @@ module Bayonetta
     end
 
     def self.load(input_name)
-      if input_name.respond_to?(:read) && input_name.respond_to?(:seek)
-        input = input_name
-      else
-        File.open(input_name, "rb") { |f|
-          input = StringIO::new(f.read, "rb")
-        }
-      end
-      tag = input.read(4).unpack("a4").first
+      input = (input_name.respond_to?(:read) && input_name.respond_to?(:seek)) ? input_name : File.binread(input_name)
+      tag = LibBin::UInt8.load(input, offset: 0, length: 4).pack("C4")
       raise "invalid file type #{tag}!" if tag != "XML\x00".b && tag != "BXM\x00".b
-      input.rewind
+      input.rewind if input.respond_to?(:rewind)
+      big = is_big?(input)
       bxm = self.new
-      big = input_big = is_big?(input)
       bxm.instance_variable_set(:@__was_big, big)
-      bxm.__load(input, big)
-      input.close unless input_name.respond_to?(:read) && input_name.respond_to?(:seek)
+      bxm.__load(input, endian: big ? :big : :little)
       bxm
     end
 
@@ -162,9 +156,7 @@ module Bayonetta
         output = StringIO::new("".b, "wb")
       end
 
-      __set_dump_state(output, output_big, nil, nil)
-      __dump_fields
-      __unset_dump_state
+      __dump(output, endian: output_big ? :big : :little)
 
       unless output_name.respond_to?(:write) && output_name.respond_to?(:seek)
         File.open(output_name, "wb") { |f|

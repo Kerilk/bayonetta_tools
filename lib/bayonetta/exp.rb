@@ -93,7 +93,7 @@ module Bayonetta
     class Record < LibBin::Structure
       int16 :bone_index
       int8 :animation_track
-      int8 :padding
+      skip 1
       int16 :num_operations
       int16 :unknown
       uint32 :offset
@@ -101,7 +101,6 @@ module Bayonetta
       def initialize
         @bone_index = 0
         @animation_track = 0
-        @padding = 0
         @num_operations = 0
         @unknown = 0
         @offset = 0
@@ -181,12 +180,11 @@ module Bayonetta
 
     class Interpolation < LibBin::Structure
       int16 :num_points
-      int16 :padding
+      skip 2
       uint32 :offset
 
       def initialize
         @num_points = 0
-        @padding = 0
         @offset = 0
       end
 
@@ -281,9 +279,7 @@ module Bayonetta
       end
       output.rewind
 
-      __set_dump_state(output, output_big, nil, nil)
-      __dump_fields
-      __unset_dump_state
+      __dump(output, endian: output_big ? :big : :little)
       output.close unless output_name.respond_to?(:write) && output_name.respond_to?(:seek)
       self
     end
@@ -361,13 +357,12 @@ module Bayonetta
       uint32 :flags
       int16 :bone_index
       int8 :animation_track
-      int8 :padding
+      skip 1
 
       def initialize
         @flags = 0x80000001
         @bone_index = 0
         @animation_track = 0
-        @padding = 0
       end
 
       def get_value(pose, table)
@@ -380,14 +375,13 @@ module Bayonetta
       uint32 :flags
       int16 :bone_index
       int8 :animation_track
-      int8 :padding
+      skip 1
       register_field :operation, Operation
 
       def initialize
         @flags = 0x80000001
         @bone_index = 0
         @animation_track = 0
-        @padding = 0
         @operation = Operation::new
       end
 
@@ -401,52 +395,19 @@ module Bayonetta
       uint32 :flags
       int16 :bone_index
       int8 :animation_track
-      int8 :padding
+      skip 1
       register_field :operations, Operation, count: 2
 
       def initialize
         @flags = 0x80000001
         @bone_index = 0
         @animation_track = 0
-        @padding = 0
         @operations = [Operation::new, Operation::new]
       end
 
       def get_value(pose, table)
         v = @operations[0].transform_value( pose[table[@bone_index]][@animation_track] )
         v = @operations[1].transform_value( v )
-      end
-
-    end
-
-    class Entry < LibBin::Structure
-
-      def self.convert(input, output, input_big, output_big, parent, index, length = nil)
-        entry_type = parent.records[index].entry_type
-        entry = nil
-        case entry_type
-        when 1
-          entry = Entry1::convert(input, output, input_big, output_big, parent, index, length)
-        when 2
-          entry = Entry2::convert(input, output, input_big, output_big, parent, index, length)
-        when 3
-          entry = Entry3::convert(input, output, input_big, output_big, parent, index, length)
-        end
-        entry
-      end
-
-      def self.load(input, input_big, parent, index, length = nil)
-        entry_type = parent.records[index].entry_type
-        entry = nil
-        case entry_type
-        when 1
-          entry = Entry1::load(input, input_big, parent, index, length)
-        when 2
-          entry = Entry2::load(input, input_big, parent, index, length)
-        when 3
-          entry = Entry3::load(input, input_big, parent, index, length)
-        end
-        entry
       end
 
     end
@@ -482,14 +443,13 @@ module Bayonetta
 
     class Key4 < LibBin::Structure
       float :v
-      uint16 :dummy
+      skip 2
       uint16 :cp
       uint16 :cm0
       uint16 :cm1
 
       def initialize
         @v = 0.0
-        @dummy = 0
         @cp = 0
         @cm0 = 0
         @cm1 = 0
@@ -552,45 +512,16 @@ module Bayonetta
       end
     end
 
-    class Interpolation < LibBin::Structure
-
-      def self.convert(input, output, input_big, output_big, parent, index, length = nil)
-        case parent.records[index].interpolation_type
-        when 2
-          Interpolation2::convert(input, output, input_big, output_big, parent, index, length)
-        when 4
-          Interpolation4::convert(input, output, input_big, output_big, parent, index, length)
-        when 6
-          Interpolation6::convert(input, output, input_big, output_big, parent, index, length)
-        when -1
-          nil
-        else
-          raise "Unknown Interpolation type: #{interpolation_type}, please report!"
-        end
-      end
-
-      def self.load(input, input_big, parent, index, length = nil)
-        case parent.records[index].interpolation_type
-        when 2
-          Interpolation2::load(input, input_big, parent, index, length)
-        when 4
-          Interpolation4::load(input, input_big, parent, index, length)
-        when 6
-          Interpolation6::load(input, input_big, parent, index, length)
-        when -1
-          nil
-        else
-          raise "Unknown Interpolation type: #{interpolation_type}, please report!"
-        end
-      end
-
-    end
-
     register_field :header, EXPFileHeader
     register_field :records, Record, count: 'header\num_records', offset: 'header\offset_records'
-    register_field :entries, Entry, count: 'header\num_records', sequence: true,
+    choice :entries, 'records[__iterator]\entry_type',
+      { 1 => Entry1, 2 => Entry2, 3 => Entry3 },
+      default: nil,
+      count: 'header\num_records', sequence: true,
       offset: 'records[__iterator]\offset'
-    register_field :interpolations, Interpolation, count: 'header\num_records', sequence: true,
+    choice :interpolations, 'records[__iterator]\interpolation_type',
+      { 2 => Interpolation2, 4 => Interpolation4, 6 => Interpolation6, -1 => nil },
+      count: 'header\num_records', sequence: true,
       offset: 'records[__iterator]\offset_interpolation'
 
     def was_big?
@@ -675,36 +606,30 @@ module Bayonetta
       }
 
       @entries = @records.collect { |r| table[r] }
-      @interpolation = @records.collect { |r| interpolation_table[r] }
+      @interpolations = @records.collect { |r| interpolation_table[r] }
       self
     end
 
     def self.is_big?(f)
-      f.rewind
-      block = lambda { |int|
-        id = f.read(4)
-        raise "Invalid id #{id.inspect}!" if id != "exp\0".b
-        u_a = f.read(4).unpack(int).first
-        offset_record = f.read(4).unpack(int).first
-        num_record = f.read(4).unpack(int).first
+      id = LibBin::UInt8.load(f, offset: 0, length: 4).pack("C4")
+      raise "Invalid id #{id.inspect}!" if id != "exp\0".b
+      f_size = f.is_a?(String) ? f.bytesize : f.size
+      block = lambda { |endian|
+        offset_record = LibBin::Int32.load(f, endian: endian, offset: 8)
+        num_record = LibBin::Int32.load(f, endian: endian, offset: 12)
 
-        num_record >= 0 && offset_record > 0 && offset_record < f.size
+        num_record >= 0 && offset_record > 0 && offset_record < f_size
       }
-      big = block.call("l>")
-      f.rewind
-      small = block.call("l<")
-      f.rewind
+      big = block.call(:big)
+      small = block.call(:little)
+      f.rewind if f.respond_to?(:rewind)
       raise "Invalid data!" unless big ^ small
       return big
     end
 
     def self.is_bayo2?(f, big)
-      f.rewind
-      id = f.read(4)
-      uint = "L<"
-      uint = "L>" if big
-      version = f.read(4).unpack(uint).first
-      f.rewind
+      version = LibBin::UInt32.load(f, endian: big ? :big : :little, offset: 4)
+      f.rewind if f.respond_to?(:rewind)
       return version == 0x20110714
     end
 
@@ -724,28 +649,24 @@ module Bayonetta
       else
         exp = self::new
       end
-      exp.__convert(input, output, input_big, output_big)
+      exp.__convert(input, output, input_endian: input_big ? :big : :little, output_endian: output_big ? :big : :little)
 
       input.close
       output.close
     end
 
     def self.load(input_name)
-      if input_name.respond_to?(:read) && input_name.respond_to?(:seek)
-        input = input_name
-      else
-        input = File.open(input_name, "rb")
-      end
+      input = (input_name.respond_to?(:read) && input_name.respond_to?(:seek)) ? input_name : File.binread(input_name)
       input_big = is_big?(input)
+      bayo2 = is_bayo2?(input, input_big)
 
-      if is_bayo2?(input, input_big)
+      if bayo2
         exp = EXPFile2::new
       else
         exp = self::new
       end
       exp.instance_variable_set(:@__was_big, input_big)
-      exp.__load(input, input_big)
-      input.close unless input_name.respond_to?(:read) && input_name.respond_to?(:seek)
+      exp.__load(input, endian: input_big ? :big : :little)
 
       exp
     end
@@ -758,9 +679,7 @@ module Bayonetta
       end
       output.rewind
 
-      __set_dump_state(output, output_big, nil, nil)
-      __dump_fields
-      __unset_dump_state
+      __dump(output, endian: output_big ? :big : :little)
       output.close unless output_name.respond_to?(:write) && output_name.respond_to?(:seek)
       self
     end
